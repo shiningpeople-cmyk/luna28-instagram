@@ -1,9 +1,9 @@
 """LUNA28 リール用BGM 採用版（2026-11-28）
-A: 波とピアノ（通常リール用） / C: 自然音だけ＝波・かすかな風・小さな鈴（満月・新月リール用）
+A: 波とピアノ（通常リール用） / F: 波と木の音＝やわらかく叩いた木の板の低音（満月・新月リール用） / C: 自然音だけ（不採用・参考）
 すべて自前の合成。外部の音源・楽曲・AI音楽生成は使っていない。
 試聴版からの仕上げ: ザーッという高域の成分を除く／音のない所の底鳴りを下げる／残響をなめらかに／
 リミッターを使わず一定の音量にそろえる／ピアノの高い音をまるく。
-使い方: python3 bgm_final.py A|C 入力.mp4 出力.mp4
+使い方: python3 bgm_final.py A|F 入力.mp4 出力.mp4
 """
 import sys, wave, subprocess, os
 import numpy as np
@@ -11,7 +11,8 @@ from scipy.signal import butter, sosfilt, sosfiltfilt, fftconvolve
 
 SR = 44100
 NOTE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
-TARGET = {"A": -14.0, "C": -16.0}      # LUFS。自然音だけの C は同じ数値だと大きく聞こえるので 2 下げる
+TARGET = {"A": -14.0, "C": -16.0, "F": -14.0}      # LUFS。自然音だけの C は同じ数値だと大きく聞こえるので 2 下げる
+WAVE_GAP_F = -12.0                     # F の波は木の音の 12dB 下（試聴F の釣り合い）
 PEAK_MAX = -1.5                        # dBFS
 
 def hz(name):
@@ -113,6 +114,30 @@ def chimes(dur, rng):
         place(mix, x * v, frac * dur, rng.uniform(0.35, 0.65))
     return mix
 
+def wood(freq, dur, vel=1.0):
+    """やわらかいマレットで叩いた木の板（試聴F と同じ音）。"""
+    n = int(dur * SR); t = np.arange(n) / SR
+    x = np.exp(-t * 3.2) * np.sin(2 * np.pi * freq * t)
+    x += 0.22 * np.exp(-t * 11) * np.sin(2 * np.pi * freq * 3.93 * t)
+    x += 0.05 * np.exp(-t * 26) * np.sin(2 * np.pi * freq * 9.2 * t)
+    x += 0.125 * np.exp(-t * 0.9) * np.sin(2 * np.pi * freq * t + 0.5)      # 共鳴管の余韻
+    x *= 1 - np.exp(-t / 0.006)
+    return lp(x, 2000, 1) * np.clip((dur - t) / 0.2, 0, 1) ** 2 * vel
+
+LOW = [("E2", ["E3", "B3", "E4", "G#4"]), ("C#2", ["C#3", "G#3", "C#4", "E4"]), ("A1", ["A2", "E3", "A3", "C#4"]), ("B1", ["B2", "F#3", "B3", "D#4"])]
+
+def wood_part(dur, rng):
+    """試聴F と同じ譜面（低い音域だけ、最高音は G#4）。"""
+    mix = np.zeros((int((dur + 5) * SR), 2)); beat = 1.1; t0 = 0.06; b = 0
+    while t0 < dur - 1.0:
+        bass, ch = LOW[b % 4]; hum = lambda: rng.uniform(-0.02, 0.02)
+        place(mix, wood(hz(bass) * 2, 3.0, 0.85), t0 + hum(), 0.45)
+        for k, off in [(1, 0.5), (2, 1.0), (3, 1.5), (1, 2.0), (2, 2.75), (3, 3.25)]:
+            place(mix, wood(hz(ch[k]), 2.6, 0.5 + 0.15 * rng.random()), t0 + off * beat + hum(), 0.38 + 0.08 * k)
+        t0 += beat * 4; b += 1
+    mix = mix[: int(dur * SR)]
+    return mix / (np.max(np.abs(mix)) + 1e-9)
+
 def rms(x): return np.sqrt(np.mean(x ** 2)) + 1e-12
 
 def build(kind, dur, seed=28):
@@ -121,6 +146,10 @@ def build(kind, dur, seed=28):
         m = reverb(piano_part(dur, rng), rng)
         w = waves(dur, rng)
         out = m + w * (rms(m) / rms(w)) * 10 ** (-13.0 / 20)        # 波はピアノの 13dB 下
+    elif kind == "F":
+        m = reverb(wood_part(dur, rng), rng, wet=0.30)
+        w = lp(waves(dur, rng, period=8.2, foam=0.0), 2400)           # 低くまるい波
+        out = lp(m + w * (rms(m) / rms(w)) * 10 ** (WAVE_GAP_F / 20), 3800, 1)
     else:
         w = waves(dur, rng, period=8.4, foam=0.16, trains=((0.0, 1.0), (0.47, 0.55)))
         wd = wind(dur, rng); ch = reverb(chimes(dur, rng), rng, wet=0.45)
