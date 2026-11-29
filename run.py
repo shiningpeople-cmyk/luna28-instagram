@@ -207,7 +207,16 @@ def main():
             for u in urls: wait_url(u)
             kind = r["kind"].strip()
             if kind == "ストーリーズ": cid = ig.container_story(urls[0], is_video)
-            elif kind == "リール": cid = ig.container_reel(urls[0], caption)
+            elif kind == "リール":
+                # カバー画像（動画と同じ場所の *_cover.jpg）があれば表紙に使う。無ければ従来どおり動画の先頭コマ
+                cover = cover_for(urls[0])
+                try:
+                    cid = ig.container_reel(urls[0], caption, cover_url=cover)
+                    if cover: ig.wait_ready(cid)
+                except Exception as e:
+                    if not cover: raise
+                    log("カバー付きで失敗 → カバーなしで作り直し", r["row"], e)
+                    cid = ig.container_reel(urls[0], caption)
             else: cid = ig.container_carousel(urls, caption)
             ig.wait_ready(cid)
             ready.append((when, r, cid, urls[0]))
@@ -228,6 +237,17 @@ def main():
         try:
             link = ig.permalink(mid); sh.set(r["row"], url=link); log("投稿OK", r["row"], link)
         except Exception as e: log("URL取得失敗（投稿は成功）", r["row"], e)
+
+def cover_for(video_url):
+    """動画URLの .mp4 を _cover.jpg に替えたURLが実在すればそれを返す。無ければ None。"""
+    if not video_url.lower().endswith(".mp4"): return None
+    u = video_url[:-4] + "_cover.jpg"
+    try:
+        r = requests.get(u, timeout=30, stream=True)
+        ok = r.status_code == 200 and r.headers.get("content-type", "").startswith("image/"); r.close()
+        return u if ok else None
+    except Exception as e:
+        log("カバー確認失敗（カバーなしで続行）", e); return None
 
 def summary(lines):
     p = os.environ.get("GITHUB_STEP_SUMMARY")
