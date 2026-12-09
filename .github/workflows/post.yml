@@ -1,9 +1,7 @@
 name: LUNA28 Instagram 自動投稿
 on:
   schedule:
-    - cron: "40 21 * * *"   # 06:40 JST（朝7:00の投稿）
-    - cron: "40 2 * * *"    # 11:40 JST（昼12:00の投稿）
-    - cron: "40 10 * * *"   # 19:40 JST（夜20:00の投稿）
+    - cron: "10,40 * * * *"   # 30分おき
   workflow_dispatch:
     inputs:
       dry_run:
