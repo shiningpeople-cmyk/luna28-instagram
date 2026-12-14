@@ -7,6 +7,9 @@ on:
       dry_run:
         description: "1 なら生成だけして投稿しない"
         default: "0"
+      loop_sec:
+        description: "何秒間、予定表を見張るか（ふだんは変えない）"
+        default: "16800"
 permissions:
   contents: write
   actions: write
@@ -33,16 +36,18 @@ jobs:
           SHEET_ID: ${{ secrets.SHEET_ID }}
           MEDIA_BASE_URL: ${{ vars.MEDIA_BASE_URL }}
           DRY_RUN: ${{ github.event.inputs.dry_run }}
+          LOOP_SEC: ${{ github.event.inputs.loop_sec || '16800' }}
           TZ: Asia/Tokyo
         run: |
           if [ "$DRY_RUN" = "1" ]; then
             python run.py
             exit $?
           fi
-          end=$((SECONDS + 16800))
+          end=$((SECONDS + LOOP_SEC))
           ng=0
-          while [ $SECONDS -lt $end ]; do
+          while :; do
             python run.py || ng=1
+            if [ $SECONDS -ge $end ]; then break; fi
             sleep 600
           done
           echo "ng=$ng" >> "$GITHUB_OUTPUT"
