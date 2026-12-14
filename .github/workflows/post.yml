@@ -1,7 +1,7 @@
 name: LUNA28 Instagram 自動投稿
 on:
   schedule:
-    - cron: "10,40 * * * *"   # 30分おき
+    - cron: "40 * * * *"   # 保険：連続実行が止まっていたら起こし直す
   workflow_dispatch:
     inputs:
       dry_run:
@@ -9,11 +9,14 @@ on:
         default: "0"
 permissions:
   contents: write
-concurrency: luna28-post
+  actions: write
+concurrency:
+  group: luna28-post
+  cancel-in-progress: false
 jobs:
   post:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 1 }
@@ -22,7 +25,8 @@ jobs:
       - name: フォント・ffmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk fonts-noto-cjk-extra ffmpeg
       - run: pip install -q -r requirements.txt
-      - name: 投稿
+      - name: 投稿（約4時間40分、10分おきに予定表を確認）
+        id: loop
         env:
           GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -30,4 +34,29 @@ jobs:
           MEDIA_BASE_URL: ${{ vars.MEDIA_BASE_URL }}
           DRY_RUN: ${{ github.event.inputs.dry_run }}
           TZ: Asia/Tokyo
-        run: python run.py
+        run: |
+          if [ "$DRY_RUN" = "1" ]; then
+            python run.py
+            exit $?
+          fi
+          end=$((SECONDS + 16800))
+          ng=0
+          while [ $SECONDS -lt $end ]; do
+            python run.py || ng=1
+            sleep 600
+          done
+          echo "ng=$ng" >> "$GITHUB_OUTPUT"
+      - name: 次の実行を自分で起動（定時実行の遅れに頼らない）
+        if: ${{ !cancelled() && github.event.inputs.dry_run != '1' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ job.status }}" != "success" ]; then
+            sleep 600
+          fi
+          gh workflow run post.yml --ref main
+      - name: 結果
+        if: ${{ steps.loop.outputs.ng == '1' }}
+        run: |
+          echo "この実行の中で失敗した回があります（各回のログを確認）"
+          exit 1
